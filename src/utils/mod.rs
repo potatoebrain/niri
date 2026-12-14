@@ -152,10 +152,11 @@ pub fn version() -> String {
     let commit =
         option_env!("NIRI_BUILD_COMMIT").unwrap_or(git_version!(fallback = "unknown commit"));
 
+    // "letters": ~/Projects/Glass (GlassPopup.qml) looks for it, to leave drawing the letters to us.
     if PATCH == "0" {
-        format!("{MAJOR}.{MINOR:0>2} ({commit})")
+        format!("{MAJOR}.{MINOR:0>2} ({commit}, letters)")
     } else {
-        format!("{MAJOR}.{MINOR:0>2}.{PATCH} ({commit})")
+        format!("{MAJOR}.{MINOR:0>2}.{PATCH} ({commit}, letters)")
     }
 }
 

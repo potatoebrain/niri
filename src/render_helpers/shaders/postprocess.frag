@@ -174,8 +174,195 @@ vec4 ascii_postprocess() {
     return vec4(out_col, 1.0);
 }
 
+// <letters>  from ~/Projects/Glass/kit/texture.py
+vec2 letter_bits(float i) {
+    if (i < 16.0) {
+        if (i < 8.0) {
+            if (i < 4.0) {
+                if (i < 2.0) {
+                    if (i < 1.0) {
+                        return vec2(0.0, 128.0);
+                    } else {
+                        return vec2(0.0, 4232.0);
+                    }
+                } else {
+                    if (i < 3.0) {
+                        return vec2(135168.0, 0.0);
+                    } else {
+                        return vec2(266240.0, 0.0);
+                    }
+                }
+            } else {
+                if (i < 6.0) {
+                    if (i < 5.0) {
+                        return vec2(4096.0, 128.0);
+                    } else {
+                        return vec2(4096.0, 4232.0);
+                    }
+                } else {
+                    if (i < 7.0) {
+                        return vec2(14.0, 0.0);
+                    } else {
+                        return vec2(277.0, 2048.0);
+                    }
+                }
+            }
+        } else {
+            if (i < 12.0) {
+                if (i < 10.0) {
+                    if (i < 9.0) {
+                        return vec2(131460.0, 4238.0);
+                    } else {
+                        return vec2(464.0, 16942.0);
+                    }
+                } else {
+                    if (i < 11.0) {
+                        return vec2(992.0, 31744.0);
+                    } else {
+                        return vec2(4255.0, 4224.0);
+                    }
+                }
+            } else {
+                if (i < 14.0) {
+                    if (i < 13.0) {
+                        return vec2(729.0, 16912.0);
+                    } else {
+                        return vec2(561.0, 17732.0);
+                    }
+                } else {
+                    if (i < 15.0) {
+                        return vec2(554.0, 4433.0);
+                    } else {
+                        return vec2(4782.0, 21632.0);
+                    }
+                }
+            }
+        }
+    } else {
+        if (i < 24.0) {
+            if (i < 20.0) {
+                if (i < 18.0) {
+                    if (i < 17.0) {
+                        return vec2(465.0, 17966.0);
+                    } else {
+                        return vec2(496.0, 14398.0);
+                    }
+                } else {
+                    if (i < 19.0) {
+                        return vec2(271240.0, 8486.0);
+                    } else {
+                        return vec2(994.0, 4383.0);
+                    }
+                }
+            } else {
+                if (i < 22.0) {
+                    if (i < 21.0) {
+                        return vec2(449.0, 15919.0);
+                    } else {
+                        return vec2(465.0, 32270.0);
+                    }
+                } else {
+                    if (i < 23.0) {
+                        return vec2(729.0, 17969.0);
+                    } else {
+                        return vec2(541268.0, 25234.0);
+                    }
+                }
+            }
+        } else {
+            if (i < 28.0) {
+                if (i < 26.0) {
+                    if (i < 25.0) {
+                        return vec2(476735.0, 17969.0);
+                    } else {
+                        return vec2(476718.0, 17966.0);
+                    }
+                } else {
+                    if (i < 27.0) {
+                        return vec2(1032734.0, 16927.0);
+                    } else {
+                        return vec2(1001022.0, 21073.0);
+                    }
+                }
+            } else {
+                if (i < 30.0) {
+                    if (i < 29.0) {
+                        return vec2(338922.0, 32074.0);
+                    } else {
+                        return vec2(585397.0, 17969.0);
+                    }
+                } else {
+                    if (i < 31.0) {
+                        return vec2(845892.0, 8563.0);
+                    } else {
+                        return vec2(476917.0, 24079.0);
+                    }
+                }
+            }
+        }
+    }
+}
+// </letters>
+
+float letters_rnd(vec2 p) {
+    vec3 q = fract(vec3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+// ASCII with saturation 0: the terminal look of ~/Projects/Glass. Nearly black, with small grey letters, heavier and brighter
+// where what's behind is; one physical pixel per pixel of a letter. Colors are fixed, and dim enough to read text on.
+// Keep in step with ~/Projects/Glass/kit/texture.frag (`live`) and the texture* values in its GlassTheme.qml.
+vec4 letters_postprocess() {
+    const float LOW = 0.05;
+    const float HIGH = 0.23;
+    const float COVER = 0.94;
+    const float HOLE = 0.84;
+    const float DETAIL = 1.6;
+    const float WIDE = 64.0;
+    const float SEED = 3.0;
+
+    float scale = max(niri_scale, 0.1);
+    mat2 m = mat2(input_to_geo[0].xy, input_to_geo[1].xy);
+    float det = m[0][0] * m[1][1] - m[1][0] * m[0][1];
+    mat2 geo_to_tex = mat2(m[1][1], -m[0][1], -m[1][0], m[0][0]) / det;
+    vec2 origin = input_to_geo[2].xy;
+    vec2 margin = 0.5 / scale * (abs(geo_to_tex[0]) / geo_size.x + abs(geo_to_tex[1]) / geo_size.y);
+
+    vec2 pos = floor((input_to_geo * vec3(v_coords, 1.0)).xy * geo_size * scale + 0.01);
+    vec2 n = floor(pos / vec2(6.0, 8.0));
+    vec2 at = pos - n * vec2(6.0, 8.0);
+    vec2 cell = vec2(6.0, 8.0) / scale;
+    vec2 c = (n + 0.5) * cell;
+
+    float l = ascii_luma(ascii_cell_color(c, cell, geo_to_tex, origin, margin));
+    float around = 0.0;
+    for (int y = 0; y < 6; y++) {
+        for (int x = 0; x < 6; x++) {
+            vec2 geo = clamp((c + (vec2(float(x), float(y)) / 5.0 - 0.5) * WIDE) / geo_size, 0.0, 1.0);
+            around += ascii_luma(texture2D(tex, clamp(geo_to_tex * (geo - origin), margin, 1.0 - margin)).rgb);
+        }
+    }
+    around /= 36.0;
+    float z = pow(max(l, 0.0), 0.7) + DETAIL * (l - around) + 0.06 * (letters_rnd(n + SEED) - 0.5);
+    z = clamp(z, 0.0, 0.999);
+
+    float on = 0.0;
+    if (at.x < 5.0 && at.y < 7.0) {
+        vec2 bits = letter_bits(floor(z * 8.0) * 4.0 + floor(letters_rnd(n + 71.0) * 3.999));
+        float bit = at.y * 5.0 + at.x;
+        float row = bit < 20.0 ? bits.x / exp2(19.0 - bit) : bits.y / exp2(34.0 - bit);
+        on = mod(floor(row + 0.0001), 2.0);
+    }
+    vec3 back = mix(vec3(l), vec3(0.04), mix(COVER, HOLE, on));
+    return vec4(mix(back, vec3(0.949), mix(LOW, HIGH, z * (2.0 - z)) * on), 1.0);
+}
+
 vec4 postprocess(vec4 color) {
     if (ascii_mix >= 0.0) {
+        if (saturation <= 0.0) {
+            return letters_postprocess();
+        }
         return ascii_postprocess();
     }
 
