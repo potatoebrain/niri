@@ -189,7 +189,7 @@ impl BackgroundEffect {
         let ascii_mix = if self.options.ascii {
             self.options.ascii_mix.unwrap_or(0.32).clamp(0.0, 1.0) as f32
         } else {
-            0.0
+            -1.0 // off; 0 is only the dark base
         };
         let ascii_cell = self.options.ascii_cell.unwrap_or(9.0).clamp(2.0, 64.0) as f32;
 

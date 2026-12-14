@@ -81,7 +81,6 @@ pub struct XrayElement {
     saturation: f32,
     ascii_mix: f32,
     ascii_cell: f32,
-    tex_size: Vec2,
     bg_color: Color32F,
     program: Option<GlesTexProgram>,
 }
@@ -207,7 +206,6 @@ impl Xray {
                     saturation,
                     ascii_mix,
                     ascii_cell,
-                    tex_size: buf_size,
                     bg_color: *bg_color,
                     program: program.clone(),
                 };
@@ -260,7 +258,6 @@ impl Xray {
                 saturation,
                 ascii_mix,
                 ascii_cell,
-                tex_size: buf_size,
                 bg_color: self.backdrop_color,
                 program: program.clone(),
             };
@@ -270,7 +267,7 @@ impl Xray {
 }
 
 impl XrayElement {
-    fn compute_uniforms(&self) -> [Uniform<'static>; 10] {
+    fn compute_uniforms(&self) -> [Uniform<'static>; 9] {
         [
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", <[f32; 2]>::from(self.clip_geo_size)),
@@ -281,7 +278,6 @@ impl XrayElement {
             Uniform::new("bg_color", self.bg_color.components()),
             Uniform::new("ascii_mix", self.ascii_mix),
             Uniform::new("ascii_cell", self.ascii_cell),
-            Uniform::new("tex_size", <[f32; 2]>::from(self.tex_size)),
         ]
     }
 }

@@ -1,9 +1,8 @@
 uniform float noise;
 uniform float saturation;
 uniform vec4 bg_color;
-uniform float ascii_mix;
+uniform float ascii_mix;  // below 0 = ASCII off
 uniform float ascii_cell;
-uniform vec2 tex_size;
 
 // Sin-less white noise by David Hoskins (MIT License).
 // https://www.shadertoy.com/view/4djSRW
@@ -86,8 +85,9 @@ float ascii_glyph_row(int g, int r) {
 
 float ascii_sample_glyph(int g, vec2 cell_uv) {
     // 6x8 grid (5x7 glyph + 1-pixel right/bottom spacing)
-    float gx = floor(cell_uv.x * 6.0);
-    float gy = floor(cell_uv.y * 8.0);
+    // Nudged: pixel centres can land right on a grid line, and rounding would then go either way.
+    float gx = floor(cell_uv.x * 6.0 + 0.01);
+    float gy = floor(cell_uv.y * 8.0 + 0.01);
     if (gx < 0.0 || gx >= 5.0 || gy < 0.0 || gy >= 7.0) {
         return 0.0;
     }
@@ -95,29 +95,52 @@ float ascii_sample_glyph(int g, vec2 cell_uv) {
     return mod(floor(row / exp2(4.0 - gx)), 2.0);
 }
 
+// Average colour around a point given in logical px from the geometry's top left: 3x4 taps spread
+// over one cell, so thin details behind (text) don't flicker when they move.
+// geo_to_tex undoes input_to_geo; half a texel of margin keeps filtering from wrapping around.
+vec3 ascii_cell_color(vec2 px, vec2 cell_size, mat2 geo_to_tex, vec2 origin, vec2 margin) {
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 3; x++) {
+            vec2 tap = (vec2(float(x), float(y)) + 0.5) / vec2(3.0, 4.0) - 0.5;
+            vec2 geo = clamp((px + tap * cell_size) / geo_size, 0.0, 1.0);
+            sum += texture2D(tex, clamp(geo_to_tex * (geo - origin), margin, 1.0 - margin)).rgb;
+        }
+    }
+    return sum / 12.0;
+}
+
+// Keep in step with ~/Projects/Glass/kit/ascii-backdrop.frag, which draws the same picture while
+// a popup opens and closes: any difference shows as a jump when this one takes over.
 vec4 ascii_postprocess() {
-    vec2 safe_tex = max(tex_size, vec2(1.0));
     float scale = max(niri_scale, 1.0);
-    float cw = max(2.0, floor(ascii_cell * scale + 0.5) / scale);
-    float ch = max(3.0, floor(ascii_cell * 1.45 * scale + 0.5) / scale);
-    vec2 cell_size = vec2(cw, ch);
+    vec2 cell_size = vec2(max(2.0, floor(ascii_cell * scale + 0.5) / scale),
+                          max(3.0, floor(ascii_cell * 1.45 * scale + 0.5) / scale));
 
-    vec2 p = v_coords * safe_tex;
-    vec2 cell_idx = floor(p / cell_size);
-    vec2 cell_origin = cell_idx * cell_size;
+    // Work in the geometry's space, not the texture's, so that glyphs stay upright on flipped and
+    // rotated outputs. The inverse is by hand: GLSL ES 1.00 has none.
+    mat2 m = mat2(input_to_geo[0].xy, input_to_geo[1].xy);
+    float det = m[0][0] * m[1][1] - m[1][0] * m[0][1];
+    mat2 geo_to_tex = mat2(m[1][1], -m[0][1], -m[1][0], m[0][0]) / det;
+    vec2 origin = input_to_geo[2].xy;
+    vec2 margin = 0.5 / scale * (abs(geo_to_tex[0]) / geo_size.x + abs(geo_to_tex[1]) / geo_size.y);
+
+    vec2 p = (input_to_geo * vec3(v_coords, 1.0)).xy * geo_size;
+    vec2 cell_origin = floor(p / cell_size) * cell_size;
     vec2 cell_uv = clamp((p - cell_origin) / cell_size, 0.0, 1.0);
-    vec2 center_uv = clamp((cell_origin + cell_size * 0.5) / safe_tex, 0.001, 0.999);
-    vec2 step_uv = cell_size / safe_tex;
+    vec2 c = cell_origin + cell_size * 0.5;
+    vec2 dx = vec2(cell_size.x, 0.0);
+    vec2 dy = vec2(0.0, cell_size.y);
 
-    vec3 cC = texture2D(tex, center_uv).rgb;
-    float tl = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x, -step_uv.y), 0.001, 0.999)).rgb);
-    float tc = ascii_luma(texture2D(tex, clamp(center_uv + vec2( 0.0,       -step_uv.y), 0.001, 0.999)).rgb);
-    float tr = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x, -step_uv.y), 0.001, 0.999)).rgb);
-    float ml = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x,  0.0      ), 0.001, 0.999)).rgb);
-    float mr = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x,  0.0      ), 0.001, 0.999)).rgb);
-    float bl = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x,  step_uv.y), 0.001, 0.999)).rgb);
-    float bc = ascii_luma(texture2D(tex, clamp(center_uv + vec2( 0.0,        step_uv.y), 0.001, 0.999)).rgb);
-    float br = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x,  step_uv.y), 0.001, 0.999)).rgb);
+    vec3 cC = ascii_cell_color(c, cell_size, geo_to_tex, origin, margin);
+    float tl = ascii_luma(ascii_cell_color(c - dx - dy, cell_size, geo_to_tex, origin, margin));
+    float tc = ascii_luma(ascii_cell_color(c - dy, cell_size, geo_to_tex, origin, margin));
+    float tr = ascii_luma(ascii_cell_color(c + dx - dy, cell_size, geo_to_tex, origin, margin));
+    float ml = ascii_luma(ascii_cell_color(c - dx, cell_size, geo_to_tex, origin, margin));
+    float mr = ascii_luma(ascii_cell_color(c + dx, cell_size, geo_to_tex, origin, margin));
+    float bl = ascii_luma(ascii_cell_color(c - dx + dy, cell_size, geo_to_tex, origin, margin));
+    float bc = ascii_luma(ascii_cell_color(c + dy, cell_size, geo_to_tex, origin, margin));
+    float br = ascii_luma(ascii_cell_color(c + dx + dy, cell_size, geo_to_tex, origin, margin));
 
     float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
     float gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
@@ -152,7 +175,7 @@ vec4 ascii_postprocess() {
 }
 
 vec4 postprocess(vec4 color) {
-    if (ascii_mix > 0.0) {
+    if (ascii_mix >= 0.0) {
         return ascii_postprocess();
     }
 
