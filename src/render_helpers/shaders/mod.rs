@@ -119,6 +119,9 @@ impl Shaders {
                     UniformName::new("noise", UniformType::_1f),
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("ascii_mix", UniformType::_1f),
+                    UniformName::new("ascii_cell", UniformType::_1f),
+                    UniformName::new("tex_size", UniformType::_2f),
                 ],
             )
             .map_err(|err| {

@@ -79,6 +79,9 @@ pub struct XrayElement {
     blur: bool,
     noise: f32,
     saturation: f32,
+    ascii_mix: f32,
+    ascii_cell: f32,
+    tex_size: Vec2,
     bg_color: Color32F,
     program: Option<GlesTexProgram>,
 }
@@ -102,6 +105,8 @@ impl Xray {
         blur: bool,
         noise: f32,
         saturation: f32,
+        ascii_mix: f32,
+        ascii_cell: f32,
         push: &mut dyn FnMut(XrayElement),
     ) {
         let program = Shaders::get(ctx.renderer).postprocess_and_clip.clone();
@@ -200,6 +205,9 @@ impl Xray {
                     blur,
                     noise,
                     saturation,
+                    ascii_mix,
+                    ascii_cell,
+                    tex_size: buf_size,
                     bg_color: *bg_color,
                     program: program.clone(),
                 };
@@ -250,6 +258,9 @@ impl Xray {
                 blur,
                 noise,
                 saturation,
+                ascii_mix,
+                ascii_cell,
+                tex_size: buf_size,
                 bg_color: self.backdrop_color,
                 program: program.clone(),
             };
@@ -259,7 +270,7 @@ impl Xray {
 }
 
 impl XrayElement {
-    fn compute_uniforms(&self) -> [Uniform<'static>; 7] {
+    fn compute_uniforms(&self) -> [Uniform<'static>; 10] {
         [
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", <[f32; 2]>::from(self.clip_geo_size)),
@@ -268,6 +279,9 @@ impl XrayElement {
             Uniform::new("noise", self.noise),
             Uniform::new("saturation", self.saturation),
             Uniform::new("bg_color", self.bg_color.components()),
+            Uniform::new("ascii_mix", self.ascii_mix),
+            Uniform::new("ascii_cell", self.ascii_cell),
+            Uniform::new("tex_size", <[f32; 2]>::from(self.tex_size)),
         ]
     }
 }

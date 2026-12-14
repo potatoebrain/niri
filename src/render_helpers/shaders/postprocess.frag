@@ -1,6 +1,9 @@
 uniform float noise;
 uniform float saturation;
 uniform vec4 bg_color;
+uniform float ascii_mix;
+uniform float ascii_cell;
+uniform vec2 tex_size;
 
 // Sin-less white noise by David Hoskins (MIT License).
 // https://www.shadertoy.com/view/4djSRW
@@ -15,7 +18,144 @@ vec3 saturate(vec3 color, float sat) {
     return mix(vec3(dot(color, w)), color, sat);
 }
 
+float ascii_luma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// 5x7 procedural monospace bitmap font (GLSL ES 1.00 compatible, no bitwise ops):
+//   0..9:  " .:-=+*#%@"
+//   10..13: vertical, horizontal, slash, backslash
+float ascii_glyph_row(int g, int r) {
+    if (g == 1) {
+        return (r == 5) ? 4.0 : 0.0;
+    } else if (g == 2) {
+        return (r == 2 || r == 5) ? 4.0 : 0.0;
+    } else if (g == 3) {
+        return (r == 3) ? 14.0 : 0.0;
+    } else if (g == 4) {
+        return (r == 2 || r == 4) ? 31.0 : 0.0;
+    } else if (g == 5) {
+        if (r == 3) return 31.0;
+        if (r >= 1 && r <= 5) return 4.0;
+        return 0.0;
+    } else if (g == 6) {
+        if (r == 1 || r == 5) return 21.0;
+        if (r == 2 || r == 4) return 14.0;
+        if (r == 3) return 31.0;
+        return 0.0;
+    } else if (g == 7) {
+        if (r == 2 || r == 4) return 31.0;
+        if (r >= 1 && r <= 5) return 10.0;
+        return 0.0;
+    } else if (g == 8) {
+        if (r == 1) return 25.0;
+        if (r == 2) return 26.0;
+        if (r == 3) return 4.0;
+        if (r == 4) return 11.0;
+        if (r == 5) return 19.0;
+        return 0.0;
+    } else if (g == 9) {
+        if (r == 0 || r == 6) return 14.0;
+        if (r == 1) return 17.0;
+        if (r == 2) return 23.0;
+        if (r == 3) return 21.0;
+        if (r == 4) return 22.0;
+        if (r == 5) return 16.0;
+        return 0.0;
+    } else if (g == 10) {
+        return 4.0;
+    } else if (g == 11) {
+        return (r == 3) ? 31.0 : 0.0;
+    } else if (g == 12) {
+        if (r == 0) return 1.0;
+        if (r == 1) return 2.0;
+        if (r == 2 || r == 3) return 4.0;
+        if (r == 4) return 8.0;
+        if (r == 5) return 16.0;
+        return 0.0;
+    } else if (g == 13) {
+        if (r == 0) return 16.0;
+        if (r == 1) return 8.0;
+        if (r == 2 || r == 3) return 4.0;
+        if (r == 4) return 2.0;
+        if (r == 5) return 1.0;
+        return 0.0;
+    }
+    return 0.0;
+}
+
+float ascii_sample_glyph(int g, vec2 cell_uv) {
+    // 6x8 grid (5x7 glyph + 1-pixel right/bottom spacing)
+    float gx = floor(cell_uv.x * 6.0);
+    float gy = floor(cell_uv.y * 8.0);
+    if (gx < 0.0 || gx >= 5.0 || gy < 0.0 || gy >= 7.0) {
+        return 0.0;
+    }
+    float row = ascii_glyph_row(g, int(gy));
+    return mod(floor(row / exp2(4.0 - gx)), 2.0);
+}
+
+vec4 ascii_postprocess() {
+    vec2 safe_tex = max(tex_size, vec2(1.0));
+    float scale = max(niri_scale, 1.0);
+    float cw = max(2.0, floor(ascii_cell * scale + 0.5) / scale);
+    float ch = max(3.0, floor(ascii_cell * 1.45 * scale + 0.5) / scale);
+    vec2 cell_size = vec2(cw, ch);
+
+    vec2 p = v_coords * safe_tex;
+    vec2 cell_idx = floor(p / cell_size);
+    vec2 cell_origin = cell_idx * cell_size;
+    vec2 cell_uv = clamp((p - cell_origin) / cell_size, 0.0, 1.0);
+    vec2 center_uv = clamp((cell_origin + cell_size * 0.5) / safe_tex, 0.001, 0.999);
+    vec2 step_uv = cell_size / safe_tex;
+
+    vec3 cC = texture2D(tex, center_uv).rgb;
+    float tl = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x, -step_uv.y), 0.001, 0.999)).rgb);
+    float tc = ascii_luma(texture2D(tex, clamp(center_uv + vec2( 0.0,       -step_uv.y), 0.001, 0.999)).rgb);
+    float tr = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x, -step_uv.y), 0.001, 0.999)).rgb);
+    float ml = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x,  0.0      ), 0.001, 0.999)).rgb);
+    float mr = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x,  0.0      ), 0.001, 0.999)).rgb);
+    float bl = ascii_luma(texture2D(tex, clamp(center_uv + vec2(-step_uv.x,  step_uv.y), 0.001, 0.999)).rgb);
+    float bc = ascii_luma(texture2D(tex, clamp(center_uv + vec2( 0.0,        step_uv.y), 0.001, 0.999)).rgb);
+    float br = ascii_luma(texture2D(tex, clamp(center_uv + vec2( step_uv.x,  step_uv.y), 0.001, 0.999)).rgb);
+
+    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float gy = (bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr);
+    float edge_mag = length(vec2(gx, gy));
+
+    float lum = ascii_luma(cC);
+    int g_idx = 0;
+    if (edge_mag > 0.24) {
+        float deg = abs(atan(gy, gx) * 57.2957795);
+        if (deg < 22.5 || deg > 157.5) {
+            g_idx = 10;
+        } else if (deg > 67.5 && deg < 112.5) {
+            g_idx = 11;
+        } else if ((gx * gy) > 0.0) {
+            g_idx = 12;
+        } else {
+            g_idx = 13;
+        }
+    } else {
+        float ramped = clamp(pow(max(lum, 0.0), 0.85), 0.0, 0.999);
+        g_idx = int(floor(ramped * 10.0));
+    }
+
+    float g = ascii_sample_glyph(g_idx, cell_uv);
+    vec3 base_col = vec3(0.043, 0.047, 0.063);
+    vec3 scene_col = mix(vec3(lum), cC * 1.25 + 0.08, 0.82);
+    vec3 tinted = vec3(0.561, 0.722, 1.0) * (0.35 + 0.85 * lum);
+    vec3 glyph_col = clamp(mix(scene_col, tinted, 0.25), 0.0, 1.0);
+
+    vec3 out_col = mix(base_col, glyph_col, clamp(g * clamp(ascii_mix, 0.0, 1.0), 0.0, 1.0));
+    return vec4(out_col, 1.0);
+}
+
 vec4 postprocess(vec4 color) {
+    if (ascii_mix > 0.0) {
+        return ascii_postprocess();
+    }
+
     if (saturation != 1.0) {
         color.rgb = saturate(color.rgb, saturation);
     }

@@ -36,12 +36,16 @@ pub struct Options {
     pub xray: bool,
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
+    pub ascii: bool,
+    pub ascii_mix: Option<f64>,
+    pub ascii_cell: Option<f64>,
 }
 
 impl Options {
     fn is_visible(&self) -> bool {
         self.xray
             || self.blur
+            || self.ascii
             || self.noise.is_some_and(|x| x > 0.)
             || self.saturation.is_some_and(|x| x != 1.)
     }
@@ -126,6 +130,9 @@ impl BackgroundEffect {
             xray: effect.xray == Some(true),
             noise: effect.noise,
             saturation: effect.saturation,
+            ascii: effect.ascii == Some(true),
+            ascii_mix: effect.ascii_mix,
+            ascii_cell: effect.ascii_cell,
         };
 
         // If we have some background effect but xray wasn't explicitly set, default it to true
@@ -179,6 +186,12 @@ impl BackgroundEffect {
             1.
         };
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
+        let ascii_mix = if self.options.ascii {
+            self.options.ascii_mix.unwrap_or(0.32).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let ascii_cell = self.options.ascii_cell.unwrap_or(9.0).clamp(2.0, 64.0) as f32;
 
         if self.options.xray {
             let Some(xray) = ctx.xray else {
@@ -193,13 +206,21 @@ impl BackgroundEffect {
                 blur,
                 noise,
                 saturation,
+                ascii_mix,
+                ascii_cell,
                 &mut |elem| push(elem.into()),
             );
         } else {
             // Render non-xray effect.
-            let elem = self
-                .nonxray
-                .render(ns, params, blur_options, noise, saturation);
+            let elem = self.nonxray.render(
+                ns,
+                params,
+                blur_options,
+                noise,
+                saturation,
+                ascii_mix,
+                ascii_cell,
+            );
             push(elem.into());
         }
     }

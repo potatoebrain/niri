@@ -1065,6 +1065,12 @@ pub struct BackgroundEffectRule {
     pub noise: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub saturation: Option<FloatOrInt<0, 1000>>,
+    #[knuffel(child, unwrap(argument))]
+    pub ascii: Option<bool>,
+    #[knuffel(child, unwrap(argument))]
+    pub ascii_mix: Option<FloatOrInt<0, 1000>>,
+    #[knuffel(child, unwrap(argument))]
+    pub ascii_cell: Option<FloatOrInt<2, 64>>,
 }
 
 /// Resolved background effect rule.
@@ -1087,11 +1093,14 @@ pub struct BackgroundEffect {
 
     pub noise: Option<f64>,
     pub saturation: Option<f64>,
+    pub ascii: Option<bool>,
+    pub ascii_mix: Option<f64>,
+    pub ascii_cell: Option<f64>,
 }
 
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
     fn merge_with(&mut self, part: &BackgroundEffectRule) {
-        merge_clone_opt!((self, part), xray, blur);
+        merge_clone_opt!((self, part), xray, blur, ascii);
 
         if let Some(x) = part.noise {
             self.noise = Some(x.0);
@@ -1099,6 +1108,14 @@ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
 
         if let Some(x) = part.saturation {
             self.saturation = Some(x.0);
+        }
+
+        if let Some(x) = part.ascii_mix {
+            self.ascii_mix = Some(x.0);
+        }
+
+        if let Some(x) = part.ascii_cell {
+            self.ascii_cell = Some(x.0);
         }
     }
 }
