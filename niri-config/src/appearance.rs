@@ -1071,6 +1071,30 @@ pub struct BackgroundEffectRule {
     pub ascii_mix: Option<FloatOrInt<0, 1000>>,
     #[knuffel(child, unwrap(argument))]
     pub ascii_cell: Option<FloatOrInt<2, 64>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract: Option<FloatOrInt<0, 64>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_band: Option<FloatOrInt<0, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_light: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_gain: Option<FloatOrInt<0, 16>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_step: Option<FloatOrInt<0, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_sharpen: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_clear: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_inner: Option<FloatOrInt<0, 256>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_inner_gain: Option<FloatOrInt<0, 16>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_dispersion: Option<FloatOrInt<0, 1>>,
+    #[knuffel(child, unwrap(argument))]
+    pub refract_reflect: Option<FloatOrInt<0, 4>>,
+    #[knuffel(child)]
+    pub refract_tint: Option<Color>,
 }
 
 /// Resolved background effect rule.
@@ -1096,6 +1120,34 @@ pub struct BackgroundEffect {
     pub ascii: Option<bool>,
     pub ascii_mix: Option<f64>,
     pub ascii_cell: Option<f64>,
+    /// The edge as thick glass, bending what's behind (live; ~/Projects/Glass): how far in the
+    /// edge looks, in bands. 0 or unset = off.
+    pub refract: Option<f64>,
+    /// How far in from the edge the glass bends, logical px.
+    pub refract_band: Option<f64>,
+    /// Light on the slope of the edge.
+    pub refract_light: Option<f64>,
+    /// Brightness of what's seen in the edge (the client's tint lies over it).
+    pub refract_gain: Option<f64>,
+    /// Corners: 8-bit stairs of this many logical px (rows in by 3, 1, 1 steps); 0 = the
+    /// geometry corner radius.
+    pub refract_step: Option<f64>,
+    /// How much of the unblurred picture shows in the outer part of the edge: 0 = all blurred.
+    pub refract_sharpen: Option<f64>,
+    /// 1: the edge is clear glass, sharp all the way in and without the frost (saturation, noise).
+    pub refract_clear: Option<f64>,
+    /// The film's edge (where the band ends) bends too, this many px in; 0 = not.
+    pub refract_inner: Option<f64>,
+    /// Brightness of what's seen in the film's edge (the client's tint lies over it).
+    pub refract_inner_gain: Option<f64>,
+    /// Color fringes in the edge, as a prism: how much further blue bends than red (0 = none;
+    /// unset = 0.08).
+    pub refract_dispersion: Option<f64>,
+    /// How much the edge reflects (Fresnel: most at the steep rim; 0 = none, unset = 1).
+    pub refract_reflect: Option<f64>,
+    /// The glass's own color: the client's film of tint, so the edge is the same smoked glass as
+    /// the frost (darker where the light goes through more of it). Unset = clear.
+    pub refract_tint: Option<Color>,
 }
 
 impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
@@ -1116,6 +1168,43 @@ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
 
         if let Some(x) = part.ascii_cell {
             self.ascii_cell = Some(x.0);
+        }
+
+        if let Some(x) = part.refract {
+            self.refract = Some(x.0);
+        }
+        if let Some(x) = part.refract_band {
+            self.refract_band = Some(x.0);
+        }
+        if let Some(x) = part.refract_light {
+            self.refract_light = Some(x.0);
+        }
+        if let Some(x) = part.refract_gain {
+            self.refract_gain = Some(x.0);
+        }
+        if let Some(x) = part.refract_step {
+            self.refract_step = Some(x.0);
+        }
+        if let Some(x) = part.refract_sharpen {
+            self.refract_sharpen = Some(x.0);
+        }
+        if let Some(x) = part.refract_clear {
+            self.refract_clear = Some(x.0);
+        }
+        if let Some(x) = part.refract_inner {
+            self.refract_inner = Some(x.0);
+        }
+        if let Some(x) = part.refract_inner_gain {
+            self.refract_inner_gain = Some(x.0);
+        }
+        if let Some(x) = part.refract_dispersion {
+            self.refract_dispersion = Some(x.0);
+        }
+        if let Some(x) = part.refract_reflect {
+            self.refract_reflect = Some(x.0);
+        }
+        if let Some(x) = part.refract_tint {
+            self.refract_tint = Some(x);
         }
     }
 }

@@ -3,6 +3,15 @@ uniform float saturation;
 uniform vec4 bg_color;
 uniform float ascii_mix;  // below 0 = ASCII off
 uniform float ascii_cell;
+uniform vec4 refract;       // bend (in bands; 0 = off), band (px), light, gain
+uniform float refract_step; // 8-bit stair corners, px; 0 = round (corner_radius)
+uniform vec4 card_rect;     // the shape's bounds, geometry px
+uniform float refract_sharpen;  // how much of the unblurred picture shows in the outer edge
+uniform vec4 refract_inner;     // the film's edge: width (px; 0 = none), brightness (gain), unused, unused
+uniform float refract_clear;    // 1: the edge is clear glass: sharp all the way in, and none of the frost (saturation,
+                                // noise) the rest gets, the client's film of tint starting where it ends
+uniform vec4 refract_tint;      // the glass's own color (the client's film), unpremultiplied; alpha 0 = clear
+uniform sampler2D tex_sharp;    // the unblurred picture (same layout as tex); bound only while refracting
 
 // Sin-less white noise by David Hoskins (MIT License).
 // https://www.shadertoy.com/view/4djSRW
@@ -358,6 +367,195 @@ vec4 letters_postprocess() {
     return vec4(mix(back, vec3(0.949), mix(LOW, HIGH, z * (2.0 - z)) * on), 1.0);
 }
 
+// The edge as thick glass, live: in a band along the shape's outline, what's behind is seen bent, as in
+// the rounded rim of a lens. Near the edge it shows what lies further in, squeezed; light from the
+// top-left catches the slope. Keep in step with ~/Projects/Glass/kit/rim-refract.frag, which draws the
+// same from a still capture where this niri isn't there.
+float refract_box(vec2 p, vec2 c, vec2 h) {
+    vec2 d = abs(p - c) - h;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
+// < 0 inside the shape; p from its top-left corner
+float refract_sdf(vec2 p, vec2 sz) {
+    if (refract_step > 0.0) {
+        float s = min(refract_step, min(sz.x / 6.0, sz.y / 6.0));
+        float d = refract_box(p, sz * 0.5, sz * 0.5 - vec2(3.0 * s, 0.0));
+        d = min(d, refract_box(p, sz * 0.5, sz * 0.5 - vec2(s, s)));
+        d = min(d, refract_box(p, sz * 0.5, sz * 0.5 - vec2(s, 2.0 * s)));
+        d = min(d, refract_box(p, sz * 0.5, sz * 0.5 - vec2(0.0, 3.0 * s)));
+        return d;
+    }
+    float r = min(corner_radius.x, min(sz.x, sz.y) * 0.5);
+    vec2 q = abs(p - sz * 0.5) - (sz * 0.5 - vec2(r));
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// What's behind at geometry point q (px): blurred, or the unblurred picture by `sharp`
+vec4 refract_sample(vec2 q, float sharp) {
+    mat2 m = mat2(input_to_geo[0].xy, input_to_geo[1].xy);
+    float det = m[0][0] * m[1][1] - m[1][0] * m[0][1];
+    mat2 geo_to_tex = mat2(m[1][1], -m[0][1], -m[1][0], m[0][0]) / det;
+    vec2 origin = input_to_geo[2].xy;
+    vec2 margin = 0.5 / max(niri_scale, 1.0) * (abs(geo_to_tex[0]) / geo_size.x + abs(geo_to_tex[1]) / geo_size.y);
+    vec2 uv = clamp(geo_to_tex * (q / geo_size - origin), margin, 1.0 - margin);
+    vec4 c = texture2D(tex, uv);
+    if (sharp > 0.0) c = mix(c, texture2D(tex_sharp, uv), sharp);
+    return c;
+}
+
+// ---- the outer edge as real glass: a rounded bevel of glass with index 1.5 ----
+// The bevel's surface at u (0 where the flat glass starts, 1 at the outline) is a quarter circle;
+// its normal, tilted outwards (n) more and more towards the outline.
+vec3 glass_normal(vec2 n, float u) {
+    float s = u / sqrt(max(1.0 - u * u, 0.0025));
+    return normalize(vec3(n * s, 1.0));
+}
+
+// A ray straight down into the glass, bent at the surface (Snell, 1 -> 1.5). By hand: `refract` is
+// a uniform here, and hides the built-in.
+vec3 glass_ray(vec3 N) {
+    const float ETA = 0.6667;
+    float c = N.z;
+    float k = 1.0 - ETA * ETA * (1.0 - c * c);
+    return vec3(0.0, 0.0, -ETA) + (ETA * c - sqrt(max(k, 0.0))) * N;
+}
+
+// How far in what's seen lies, 0 (flat) .. 1 (at the outline, where the ray goes most sideways)
+float glass_shift(vec3 T) {
+    return length(T.xy) / max(-T.z, 0.2) / 1.117;
+}
+
+// What a real glass surface adds: it reflects, little where it faces you and nearly all at the steep
+// rim (Fresnel), a soft room lit from the top-left (so the rim is bright on top, dark below), and the
+// light makes a sharp glint on the slope facing it and a weaker one where it leaves on the far side.
+// No line along the outline: the reflection is taken where the slope is at most that at u 0.9 (else
+// it all piles up in the last pixel, a drawn border), and the glints are broad.
+vec4 glass_surface(vec4 c, vec3 N, vec2 n, float light, float reflectivity, float u) {
+    vec2 Ld = normalize(vec2(-1.0, -1.3));
+    vec3 Ns = glass_normal(n, min(u, 0.9));
+    float F = min((0.04 + 0.96 * pow(1.0 - Ns.z, 5.0)) * reflectivity, 1.0);
+    float room = mix(0.04, 0.92, smoothstep(-0.55, 0.9, dot(n, Ld)));
+    c.rgb = mix(c.rgb, vec3(room) * c.a, F);
+    vec3 V = vec3(0.0, 0.0, 1.0);
+    vec3 H1 = normalize(normalize(vec3(Ld * 0.85, 0.53)) + V);
+    vec3 H2 = normalize(normalize(vec3(-Ld * 0.85, 0.53)) + V);
+    float g = 1.2 * pow(max(dot(Ns, H1), 0.0), 16.0) + 0.4 * pow(max(dot(Ns, H2), 0.0), 10.0);
+    c.rgb += (c.a - c.rgb) * clamp(light * g, 0.0, 1.0);
+    return c;
+}
+
+// The bevel's slope: tan of its angle to the flat face (2.14 = 65 degrees: steep; was 55)
+const float BEVEL_TAN = 2.14;
+// A steep face is seen nearly edge-on: the picture in it is squeezed, the lip showing what lies this many bands further in
+const float BEVEL_SQUEEZE = 1.5;
+// The glass is thick at the crease, thin at the lip: how much darker the face is at the crease
+const float BEVEL_DEPTH = 0.4;
+
+// Light on one flat face of the bevel, by which way it faces (outward fn): the face towards the light (top-left) is
+// lit evenly, the ones away from it a little darker; `reflectivity` scales both. No lines: the faces differ, that's all.
+vec4 bevel_face(vec4 c, vec2 fn, float light, float reflectivity) {
+    vec2 Ld = normalize(vec2(-1.0, -1.3));
+    float face = dot(fn, Ld);
+    c.rgb *= 1.0 - 0.45 * reflectivity * max(-face, 0.0);
+    c.rgb += (c.a - c.rgb) * clamp(light * reflectivity * (0.15 + 0.85 * max(face, 0.0)), 0.0, 1.0);
+    return c;
+}
+
+// brighter (a client's tint lies over it), but never past white: darks lift most, light colors
+// keep their detail instead of all clipping to the same white
+vec4 refract_gain(vec4 c, float gain) {
+    c.rgb = c.a - pow(max(c.a - c.rgb, 0.0), vec3(gain));
+    return c;
+}
+
+// The color at geometry point p (px). `weight`: how much of it replaces the pixel (0 = leave it);
+// `clear`: how much of it is clear glass, which gets none of the frost.
+// Two edges, as of a thick pane: the outer one (band px in from the outline), and, with refract_inner,
+// the one where the client's film starts (the shape inset by band, a plain rectangle), bent the same
+// way under the film, frosted.
+vec4 refract_color(vec2 p, out float weight, out float clear) {
+    weight = 0.0;
+    clear = 0.0;
+    float band = max(refract.y, 0.5);
+    float inner = refract_inner.x;
+    vec2 sz = card_rect.zw;
+    vec2 lp = p - card_rect.xy;
+    float d = refract_sdf(lp, sz);
+    float inside = -d;
+    if (inside < -1.0) return vec4(0.0);
+
+    float e = 0.5;
+    if (inside < band) {
+        vec2 n = vec2(refract_sdf(lp + vec2(e, 0.0), sz) - refract_sdf(lp - vec2(e, 0.0), sz),
+                      refract_sdf(lp + vec2(0.0, e), sz) - refract_sdf(lp - vec2(0.0, e), sz));
+        n = length(n) > 1e-4 ? normalize(n) : vec2(0.0, -1.0);
+
+        float t = clamp(inside / band, 0.0, 1.0);
+        // A flat bevel cut on all four sides, as a pyramid without its apex: each slanted face is one plane, so
+        // what's behind is seen shifted by one amount over all of it (a prism strip), sharp, and jumps at the
+        // crease where the flat face starts. The faces meet in mitres at the corners: their slope comes from the
+        // plain box, not from the stairs or the rounding.
+        vec2 bc = sz * 0.5;
+        vec2 fn = vec2(refract_box(lp + vec2(e, 0.0), bc, bc) - refract_box(lp - vec2(e, 0.0), bc, bc),
+                       refract_box(lp + vec2(0.0, e), bc, bc) - refract_box(lp - vec2(0.0, e), bc, bc));
+        fn = length(fn) > 1e-4 ? normalize(fn) : n;
+        vec3 N = normalize(vec3(fn * BEVEL_TAN, 1.0));
+        vec3 T = glass_ray(N);
+        float shift = band * refract.x * glass_shift(T);
+        float sharp = mix(refract_sharpen, 1.0, refract_clear);
+        float disp = refract_inner.z;
+        vec2 lo = vec2(0.5);
+        vec2 hi = sz - vec2(0.5);
+        float squeeze = BEVEL_SQUEEZE * (band - inside);    // seen edge-on: squeezed (no fringes: not bent light)
+        vec4 c = refract_sample(clamp(lp - fn * (shift + squeeze), lo, hi) + card_rect.xy, sharp);
+        if (disp > 0.0) {
+            c.r = refract_sample(clamp(lp - fn * (shift * (1.0 - disp) + squeeze), lo, hi) + card_rect.xy, sharp).r;
+            c.b = refract_sample(clamp(lp - fn * (shift * (1.0 + disp) + squeeze), lo, hi) + card_rect.xy, sharp).b;
+        }
+        c.rgb *= 1.0 - BEVEL_DEPTH * refract_inner.w * t;    // thick at the crease, thin at the lip
+        c = refract_gain(c, refract.w);
+        if (refract_tint.a > 0.0) {
+            float ta = 1.0 - pow(1.0 - refract_tint.a, 1.0 / max(-T.z, 0.2));
+            c.rgb = mix(c.rgb, refract_tint.rgb * c.a, ta);
+        }
+        c = bevel_face(c, fn, refract.z, refract_inner.w);
+        weight = 1.0;
+        clear = refract_clear;
+        return c;
+    }
+
+    if (inner <= 0.0) return vec4(0.0);
+    // the film's edge
+    vec2 fc = sz * 0.5;
+    vec2 fh = max(sz * 0.5 - vec2(band), vec2(1.0));
+    float fin = -refract_box(lp, fc, fh);
+    if (fin < 0.0 || fin >= inner) return vec4(0.0);
+    vec2 n = vec2(refract_box(lp + vec2(e, 0.0), fc, fh) - refract_box(lp - vec2(e, 0.0), fc, fh),
+                  refract_box(lp + vec2(0.0, e), fc, fh) - refract_box(lp - vec2(0.0, e), fc, fh));
+    n = length(n) > 1e-4 ? normalize(n) : vec2(0.0, -1.0);
+    float t = fin / inner;
+    float slope = 1.0 - t;
+    vec2 q = lp - n * inner * refract.x * slope * slope;
+    q = clamp(q, vec2(0.5), sz - vec2(0.5)) + card_rect.xy;
+    vec4 c = refract_gain(refract_sample(q, 0.0), refract_inner.y);      // bent only: lit, it read as a line
+    weight = 1.0 - smoothstep(0.6, 1.0, t);
+    return c;
+}
+
+// The frost: muted colors and grain
+vec4 frost(vec4 color) {
+    if (saturation != 1.0) {
+        color.rgb = saturate(color.rgb, saturation);
+    }
+
+    if (noise > 0.0) {
+        vec2 uv = gl_FragCoord.xy;
+        color.rgb += (hash12(uv) - 0.5) * noise;
+    }
+    return color;
+}
+
 vec4 postprocess(vec4 color) {
     if (ascii_mix >= 0.0) {
         if (saturation <= 0.0) {
@@ -366,13 +564,17 @@ vec4 postprocess(vec4 color) {
         return ascii_postprocess();
     }
 
-    if (saturation != 1.0) {
-        color.rgb = saturate(color.rgb, saturation);
+    float w = 0.0;
+    float clear = 0.0;
+    vec4 bent = vec4(0.0);
+    if (refract.x > 0.0) {
+        bent = refract_color((input_to_geo * vec3(v_coords, 1.0)).xy * geo_size, w, clear);
     }
-
-    if (noise > 0.0) {
-        vec2 uv = gl_FragCoord.xy;
-        color.rgb += (hash12(uv) - 0.5) * noise;
+    if (w > 0.0) {
+        // bent.rgb was brightened (gain) and lit; the plain pixel isn't. Clear glass has no frost.
+        color = mix(frost(color), mix(frost(bent), bent, clear), w);
+    } else {
+        color = frost(color);
     }
 
     // Mix bg_color behind the texture (both premultiplied alpha).

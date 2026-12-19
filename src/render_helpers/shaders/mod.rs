@@ -121,6 +121,14 @@ impl Shaders {
                     UniformName::new("bg_color", UniformType::_4f),
                     UniformName::new("ascii_mix", UniformType::_1f),
                     UniformName::new("ascii_cell", UniformType::_1f),
+                    UniformName::new("refract", UniformType::_4f),
+                    UniformName::new("refract_step", UniformType::_1f),
+                    UniformName::new("card_rect", UniformType::_4f),
+                    UniformName::new("refract_sharpen", UniformType::_1f),
+                    UniformName::new("tex_sharp", UniformType::_1i),
+                    UniformName::new("refract_clear", UniformType::_1f),
+                    UniformName::new("refract_inner", UniformType::_4f),
+                    UniformName::new("refract_tint", UniformType::_4f),
                 ],
             )
             .map_err(|err| {

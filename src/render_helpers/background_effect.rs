@@ -10,7 +10,9 @@ use crate::handlers::background_effect::get_cached_blur_region;
 use crate::niri_render_elements;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
-use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
+use crate::render_helpers::framebuffer_effect::{
+    FramebufferEffect, FramebufferEffectElement, Refract,
+};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
 use crate::render_helpers::RenderCtx;
 use crate::utils::region::TransformedRegion;
@@ -39,6 +41,7 @@ pub struct Options {
     pub ascii: bool,
     pub ascii_mix: Option<f64>,
     pub ascii_cell: Option<f64>,
+    pub refract: Refract,
 }
 
 impl Options {
@@ -133,6 +136,20 @@ impl BackgroundEffect {
             ascii: effect.ascii == Some(true),
             ascii_mix: effect.ascii_mix,
             ascii_cell: effect.ascii_cell,
+            refract: Refract {
+                bend: effect.refract.unwrap_or(0.) as f32,
+                band: effect.refract_band.unwrap_or(14.) as f32,
+                light: effect.refract_light.unwrap_or(0.22) as f32,
+                gain: effect.refract_gain.unwrap_or(1.) as f32,
+                step: effect.refract_step.unwrap_or(0.) as f32,
+                sharpen: effect.refract_sharpen.unwrap_or(0.7).clamp(0., 1.) as f32,
+                clear: effect.refract_clear.unwrap_or(0.).clamp(0., 1.) as f32,
+                inner: effect.refract_inner.unwrap_or(0.) as f32,
+                inner_gain: effect.refract_inner_gain.unwrap_or(1.6) as f32,
+                dispersion: effect.refract_dispersion.unwrap_or(0.08).clamp(0., 1.) as f32,
+                reflect: effect.refract_reflect.unwrap_or(1.) as f32,
+                tint: effect.refract_tint.map_or([0.; 4], |c| c.to_array_unpremul()),
+            },
         };
 
         // If we have some background effect but xray wasn't explicitly set, default it to true
@@ -220,6 +237,8 @@ impl BackgroundEffect {
                 saturation,
                 ascii_mix,
                 ascii_cell,
+                // with ASCII the picture isn't the blur: nothing to bend
+                if self.options.ascii { Refract::default() } else { self.options.refract },
             );
             push(elem.into());
         }

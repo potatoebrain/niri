@@ -20,6 +20,58 @@ use crate::render_helpers::renderer::AsGlesFrame as _;
 use crate::render_helpers::shaders::{mat3_uniform, Shaders};
 use crate::utils::region::TransformedRegion;
 
+/// The edge as thick glass (postprocess.frag `refract`): bends what's behind, live.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Refract {
+    /// How far in the edge looks, in bands; 0 = off.
+    pub bend: f32,
+    pub band: f32,
+    pub light: f32,
+    pub gain: f32,
+    /// 8-bit stair corners, logical px; 0 = round (corner_radius).
+    pub step: f32,
+    /// How much of the unblurred picture (`tex_sharp`) shows in the outer part of the edge.
+    pub sharpen: f32,
+    /// 1: clear glass (postprocess.frag `refract_clear`).
+    pub clear: f32,
+    /// The film's edge: how far in it bends (0 = not), and its brightness.
+    pub inner: f32,
+    pub inner_gain: f32,
+    /// Color fringes in the edge, and how much it reflects (postprocess.frag `refract_inner.zw`).
+    pub dispersion: f32,
+    pub reflect: f32,
+    /// The glass's own color, unpremultiplied (alpha 0 = clear): postprocess.frag `refract_tint`.
+    pub tint: [f32; 4],
+}
+
+impl Refract {
+    /// Uniforms for the postprocess shader: `refract` (bend, band, light, gain), `refract_step`,
+    /// `card_rect` (the shape's bounds in clip-geometry coordinates), `refract_sharpen`, and
+    /// `tex_sharp`, the unblurred picture: always texture unit SHARP_UNIT, bound or not (unbound
+    /// it reads black, and is only read while refracting, which binds it).
+    pub fn uniforms(&self, card: [f32; 4]) -> [Uniform<'static>; 8] {
+        [
+            Uniform::new("refract", [self.bend, self.band, self.light, self.gain]),
+            Uniform::new("refract_step", self.step),
+            Uniform::new("card_rect", card),
+            Uniform::new("refract_sharpen", self.sharpen),
+            Uniform::new("tex_sharp", SHARP_UNIT as i32),
+            Uniform::new("refract_clear", self.clear),
+            Uniform::new("refract_inner", [self.inner, self.inner_gain, self.dispersion, self.reflect]),
+            Uniform::new("refract_tint", self.tint),
+        ]
+    }
+}
+
+/// The texture unit of the unblurred picture (`tex_sharp`); smithay draws with unit 0.
+pub const SHARP_UNIT: u32 = 1;
+
+impl Refract {
+    fn is_on(&self) -> bool {
+        self.bend > 0.
+    }
+}
+
 #[derive(Debug)]
 pub struct FramebufferEffect {
     id: Id,
@@ -40,6 +92,9 @@ pub struct FramebufferEffectElement {
     saturation: f32,
     ascii_mix: f32,
     ascii_cell: f32,
+    refract: Refract,
+    /// The effect's shape bounds (its subregion's, else the clip geometry), clip-geo coordinates.
+    card_rect: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -73,10 +128,34 @@ impl FramebufferEffect {
         saturation: f32,
         ascii_mix: f32,
         ascii_cell: f32,
+        refract: Refract,
     ) -> FramebufferEffectElement {
         let (clip_geo, corner_radius) = params
             .clip
             .unwrap_or((params.geometry, CornerRadius::default()));
+
+        // The shape the refraction follows: the subregion's bounds (a blur region shaped like the
+        // card), else the whole clip geometry.
+        let mut card_rect = [0., 0., clip_geo.size.w as f32, clip_geo.size.h as f32];
+        if let Some(subregion) = &params.subregion {
+            let mut lo = (f64::INFINITY, f64::INFINITY);
+            let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for (a, b) in subregion.iter() {
+                lo = (lo.0.min(a.x), lo.1.min(a.y));
+                hi = (hi.0.max(b.x), hi.1.max(b.y));
+            }
+            if lo.0 < hi.0 && lo.1 < hi.1 {
+                // subregion.iter() is in the space of params.geometry.loc
+                let ox = clip_geo.loc.x;
+                let oy = clip_geo.loc.y;
+                card_rect = [
+                    (lo.0 - ox) as f32,
+                    (lo.1 - oy) as f32,
+                    (hi.0 - lo.0) as f32,
+                    (hi.1 - lo.1) as f32,
+                ];
+            }
+        }
 
         let mut id = self.id.clone();
         if let Some(ns) = ns {
@@ -96,6 +175,8 @@ impl FramebufferEffect {
             saturation,
             ascii_mix,
             ascii_cell,
+            refract,
+            card_rect,
         }
     }
 }
@@ -105,7 +186,7 @@ impl FramebufferEffectElement {
         &self,
         crop: Rectangle<f64, Logical>,
         transform: Transform,
-    ) -> [Uniform<'static>; 9] {
+    ) -> [Uniform<'static>; 17] {
         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
         let offset = Vec2::new(offset.x as f32, offset.y as f32);
         let crop_size = Vec2::new(crop.size.w as f32, crop.size.h as f32);
@@ -122,6 +203,7 @@ impl FramebufferEffectElement {
         let input_to_clip_geo = input_to_clip_geo * transform_mat;
 
         let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
+        let [r0, r1, r2, r3, r4, r5, r6, r7] = self.refract.uniforms(self.card_rect);
 
         [
             Uniform::new("niri_scale", self.scale),
@@ -133,6 +215,14 @@ impl FramebufferEffectElement {
             Uniform::new("bg_color", [0f32, 0., 0., 0.]),
             Uniform::new("ascii_mix", self.ascii_mix),
             Uniform::new("ascii_cell", self.ascii_cell),
+            r0,
+            r1,
+            r2,
+            r3,
+            r4,
+            r5,
+            r6,
+            r7,
         ]
     }
 }
@@ -403,7 +493,21 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             .then(|| self.compute_uniforms(crop, frame.transformation()));
         let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
 
-        frame.render_texture_from_to(
+        // The refracting edge also reads the unblurred picture (tex_sharp), on its own unit.
+        let sharp = self
+            .refract
+            .is_on()
+            .then(|| inner.framebuffer.as_ref().map(|fb| fb.tex_id()))
+            .flatten();
+        if let Some(id) = sharp {
+            frame.with_context(|gl| unsafe {
+                gl.ActiveTexture(ffi::TEXTURE0 + SHARP_UNIT);
+                gl.BindTexture(ffi::TEXTURE_2D, id);
+                gl.ActiveTexture(ffi::TEXTURE0);
+            })?;
+        }
+
+        let res = frame.render_texture_from_to(
             texture,
             Rectangle::from_size(texture.size().to_f64()),
             clamped_dst,
@@ -414,7 +518,17 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
             1.,
             program.as_ref(),
             uniforms,
-        )
+        );
+
+        if sharp.is_some() {
+            frame.with_context(|gl| unsafe {
+                gl.ActiveTexture(ffi::TEXTURE0 + SHARP_UNIT);
+                gl.BindTexture(ffi::TEXTURE_2D, 0);
+                gl.ActiveTexture(ffi::TEXTURE0);
+            })?;
+        }
+
+        res
     }
 }
 

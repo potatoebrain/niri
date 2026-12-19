@@ -14,6 +14,7 @@ use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
+use crate::render_helpers::framebuffer_effect::Refract;
 use crate::render_helpers::background_effect::RenderParams;
 use crate::render_helpers::effect_buffer::EffectBuffer;
 use crate::render_helpers::renderer::AsGlesFrame as _;
@@ -267,7 +268,9 @@ impl Xray {
 }
 
 impl XrayElement {
-    fn compute_uniforms(&self) -> [Uniform<'static>; 9] {
+    fn compute_uniforms(&self) -> [Uniform<'static>; 17] {
+        // No refraction here: but the program is shared, so set it off rather than inherit it.
+        let [r0, r1, r2, r3, r4, r5, r6, r7] = Refract::default().uniforms([0.; 4]);
         [
             Uniform::new("niri_scale", self.scale),
             Uniform::new("geo_size", <[f32; 2]>::from(self.clip_geo_size)),
@@ -278,6 +281,14 @@ impl XrayElement {
             Uniform::new("bg_color", self.bg_color.components()),
             Uniform::new("ascii_mix", self.ascii_mix),
             Uniform::new("ascii_cell", self.ascii_cell),
+            r0,
+            r1,
+            r2,
+            r3,
+            r4,
+            r5,
+            r6,
+            r7,
         ]
     }
 }
